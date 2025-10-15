@@ -33,7 +33,7 @@ export function getStoredPermission() {
   }
 }
 
-export function showNotification(title, options = {}) {
+export async function showNotification(title, options = {}) {
   const permission =
     getStoredPermission() ||
     (supportsNotification() && Notification.permission);
@@ -41,19 +41,43 @@ export function showNotification(title, options = {}) {
     throw new Error("Notification permission not granted.");
   }
 
-  // Simple Notification API usage (no service worker push here)
-  return new Notification(title, options);
+  // Prefer showing via a Service Worker registration when available.
+  // On some Android browsers the `Notification` constructor is restricted and
+  // will throw "Illegal constructor"; using
+  // `ServiceWorkerRegistration.showNotification()` avoids that.
+  if (supportsServiceWorker() && "serviceWorker" in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === "function") {
+        return reg.showNotification(title, options);
+      }
+    } catch (e) {
+      // ignore and fall back to the Notification constructor below
+      console.warn("ServiceWorker registration check failed", e);
+    }
+  }
+
+  // Fallback to the Notification constructor for browsers that support it
+  if (supportsNotification() && typeof Notification === "function") {
+    return new Notification(title, options);
+  }
+
+  throw new Error("No available mechanism to show notification.");
 }
 
 // A simple awaitProcess function that resolves after `seconds` and reports ticks via onTick
 export function awaitProcess(seconds = 10, onTick) {
   return new Promise((resolve) => {
     let remaining = seconds;
-    if (typeof onTick === "function") onTick(remaining);
+    if (typeof onTick === "function") {
+      onTick(remaining);
+    }
 
     const interval = setInterval(() => {
       remaining -= 1;
-      if (typeof onTick === "function") onTick(remaining);
+      if (typeof onTick === "function") {
+        onTick(remaining);
+      }
 
       if (remaining <= 0) {
         clearInterval(interval);
